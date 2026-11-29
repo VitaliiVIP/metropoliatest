@@ -462,7 +462,6 @@ def index():
 
         return "Invalid request"
 
-    # GET request
     return render_template("index.html")
 
 if __name__ == "__main__":
