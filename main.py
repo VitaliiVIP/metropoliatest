@@ -2,8 +2,11 @@ import os
 import json
 import random
 import re
+import textwrap
 import time
 from uuid import uuid4
+
+import httpx
 from flask import Flask, jsonify, render_template, request, session
 from openai import OpenAI
 from dotenv import load_dotenv
@@ -17,6 +20,13 @@ app.secret_key = os.getenv("FLASK_SECRET_KEY", "change-this-secret")
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 quiz_states = {}
+gemini_cache = {}
+
+VIDEO_ERROR = (
+    "Could not read this video automatically. "
+    "Open it on YouTube, choose \"Show transcript\" under the description, copy the text "
+    "and paste it into the transcript box on the main page."
+)
 
 pdf_text_global = None
 chunks_global = []
@@ -198,6 +208,78 @@ def extract_youtube_text(url):
     return "\n".join(lines)
 
 
+def clean_transcript(text):
+    lines = []
+    for line in text.splitlines():
+        line = re.sub(r"^\s*\[?\(?(?:\d{1,2}:)?\d{1,2}:\d{2}\)?\]?\s*", "", line).strip()
+        if not line:
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            lines.extend(textwrap.wrap(sentence, 400))
+    return "\n".join(lines)
+
+
+def extract_gemini_text(url):
+    match = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})", url)
+    if not match:
+        raise ValueError("Could not find a video id in this link.")
+    video_id = match.group(1)
+    if video_id in gemini_cache:
+        return gemini_cache[video_id]
+
+    key = os.getenv("GEMINI_API_KEY")
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    prompt = (
+        "Write detailed study notes covering everything explained in this video, in order, "
+        "from beginning to end. Include all facts, definitions, numbers, names and examples. "
+        "Use full plain sentences, one per line, without headings, bullets, markdown or timestamps. "
+        "Write in the language spoken in the video. Do not add anything that is not in the video. "
+        "Do not mention the video itself."
+    )
+    response = httpx.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers={"x-goog-api-key": key},
+        json={
+            "contents": [{
+                "parts": [
+                    {"file_data": {"file_uri": f"https://www.youtube.com/watch?v={video_id}"}},
+                    {"text": prompt},
+                ]
+            }],
+            "generationConfig": {"maxOutputTokens": 16384},
+        },
+        timeout=150,
+    )
+    if response.status_code != 200:
+        raise RuntimeError(f"Gemini returned {response.status_code}: {response.text[:300]}")
+
+    candidates = response.json().get("candidates") or [{}]
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    text = clean_transcript("\n".join(p.get("text", "") for p in parts if not p.get("thought")))
+    if not text:
+        raise RuntimeError(f"Gemini returned no text: {candidates[0].get('finishReason')}")
+
+    if len(gemini_cache) >= 50:
+        gemini_cache.pop(next(iter(gemini_cache)), None)
+    gemini_cache[video_id] = text
+    return text
+
+
+def get_video_text(url):
+    try:
+        text = extract_youtube_text(url)
+        if text.strip():
+            return text
+    except (ValueError, ImportError):
+        raise
+    except Exception as e:
+        print("YouTube transcript failed:", type(e).__name__, flush=True)
+    return extract_gemini_text(url)
+
+
 def split_into_chunks(text, max_chars=1350):
     chunks = []
     current = ""
@@ -325,10 +407,11 @@ def index():
     if request.method == "POST":
         file = request.files.get("pdf")
         youtube_url = request.form.get("youtube_url", "").strip()
+        pasted = request.form.get("transcript", "").strip()
         has_file = bool(file and file.filename != "")
 
         # === New quiz start ===
-        if has_file or youtube_url:
+        if has_file or pasted or youtube_url:
             if has_file:
                 filename = file.filename.lower()
 
@@ -343,16 +426,18 @@ def index():
                         return "Server is missing the python-docx package (pip install python-docx)."
                 else:
                     return "Unsupported file type (use .pdf, .pptx or .docx)"
+            elif pasted:
+                text = clean_transcript(pasted)
             else:
                 try:
-                    text = extract_youtube_text(youtube_url)
+                    text = get_video_text(youtube_url)
                 except ImportError:
                     return "Server is missing the youtube-transcript-api package (pip install youtube-transcript-api)."
                 except ValueError as e:
                     return str(e)
                 except Exception as e:
-                    print("YouTube transcript failed:", e)
-                    return "Could not get subtitles for this video (it may have no subtitles, be private, or YouTube blocked the request)."
+                    print("Video failed:", e, flush=True)
+                    return VIDEO_ERROR
 
             if not text.strip():
                 return "No text found in the file or video."
