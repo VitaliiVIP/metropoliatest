@@ -40,6 +40,58 @@
         }
 
     }
+
+    .explain-btn {
+        background-color: #777;
+        color: white;
+        border: none;
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 13px;
+        cursor: pointer;
+    }
+    .explain-btn:hover { background-color: #5f5f5f; }
+    .explain-btn:active { transform: scale(0.95); }
+
+    #explain-overlay {
+        display: none;
+        position: fixed;
+        top: 0; left: 0; right: 0; bottom: 0;
+        z-index: 1000;
+        background: rgba(0, 0, 0, 0.35);
+        -webkit-backdrop-filter: blur(6px);
+        backdrop-filter: blur(6px);
+        align-items: center;
+        justify-content: center;
+    }
+    #explain-window {
+        background: #ffffff;
+        width: 600px;
+        max-width: 90%;
+        max-height: 80vh;
+        overflow-y: auto;
+        padding: 30px;
+        border-radius: 20px;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+        text-align: left;
+        position: relative;
+    }
+    #explain-close {
+        position: absolute;
+        top: 10px; right: 16px;
+        background: none;
+        border: none;
+        font-size: 28px;
+        cursor: pointer;
+        color: #555;
+    }
+    #explain-quote {
+        border-left: 4px solid #999;
+        background: #f2f2f2;
+        padding: 8px 12px;
+        margin: 10px 0 0 0;
+        font-style: italic;
+    }
     </style>
     <title>Quiz Finished</title>
 </head>
@@ -51,5 +103,201 @@
 
 <a href="/" class="new-btn">Start a new quiz</a>
 </div>
+
+<div class="panel" style="margin: 20px auto; width: 700px; background: #ffffff;">
+    <div style="display: flex; justify-content: space-around; flex-wrap: wrap;">
+        <div>
+            <h3>Right / wrong answers</h3>
+            <div id="chart-answers"></div>
+        </div>
+        <div>
+            <h3>Time per question</h3>
+            <div id="chart-time"></div>
+        </div>
+    </div>
+    <h3 id="details-title">Click a part of a diagram to see the questions</h3>
+    <div id="details" style="text-align: left;"></div>
+</div>
+
+<div id="explain-overlay">
+    <div id="explain-window">
+        <button type="button" id="explain-close" title="Close">&times;</button>
+        <h3 id="explain-question"></h3>
+        <p id="explain-text"></p>
+        <div id="explain-quote-box" style="display:none;">
+            <b id="explain-quote-label"></b>
+            <p id="explain-quote"></p>
+        </div>
+    </div>
+</div>
+
+<script>
+var sourceLabel = {{ source_label | tojson }};
+var quizHistory = {{ history | tojson }};
+var NS = "http://www.w3.org/2000/svg";
+
+function polar(cx, cy, r, a) {
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+}
+
+function drawDonut(containerId, parts) {
+    var size = 240, cx = 120, cy = 120, R = 110, r = 60;
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("width", size);
+    svg.setAttribute("height", size);
+    var total = parts.reduce(function (t, p) { return t + p.items.length; }, 0);
+    var nonEmpty = parts.filter(function (p) { return p.items.length > 0; });
+    var angle = -Math.PI / 2;
+
+    var center = document.createElementNS(NS, "text");
+    center.setAttribute("x", cx);
+    center.setAttribute("y", cy + 6);
+    center.setAttribute("text-anchor", "middle");
+    center.setAttribute("font-size", "20");
+    center.style.pointerEvents = "none";
+    center.textContent = total;
+    svg.appendChild(center);
+
+    nonEmpty.forEach(function (part) {
+        var el;
+        if (nonEmpty.length === 1) {
+            // a full circle cannot be drawn as one arc
+            el = document.createElementNS(NS, "path");
+            el.setAttribute("d",
+                "M " + (cx - R) + " " + cy + " a " + R + " " + R + " 0 1 0 " + (2 * R) + " 0 a " + R + " " + R + " 0 1 0 " + (-2 * R) + " 0 " +
+                "M " + (cx - r) + " " + cy + " a " + r + " " + r + " 0 1 1 " + (2 * r) + " 0 a " + r + " " + r + " 0 1 1 " + (-2 * r) + " 0 Z");
+            el.setAttribute("fill-rule", "evenodd");
+        } else {
+            var sweep = 2 * Math.PI * part.items.length / total;
+            var a1 = angle, a2 = angle + sweep;
+            var p1 = polar(cx, cy, R, a1), p2 = polar(cx, cy, R, a2);
+            var p3 = polar(cx, cy, r, a2), p4 = polar(cx, cy, r, a1);
+            var large = sweep > Math.PI ? 1 : 0;
+            el = document.createElementNS(NS, "path");
+            el.setAttribute("d",
+                "M " + p1[0] + " " + p1[1] +
+                " A " + R + " " + R + " 0 " + large + " 1 " + p2[0] + " " + p2[1] +
+                " L " + p3[0] + " " + p3[1] +
+                " A " + r + " " + r + " 0 " + large + " 0 " + p4[0] + " " + p4[1] + " Z");
+            angle = a2;
+        }
+        el.setAttribute("fill", part.color);
+        el.setAttribute("stroke", "white");
+        el.setAttribute("stroke-width", "2");
+        el.style.cursor = "pointer";
+        el.addEventListener("click", function () { showDetails(part); });
+        // on hover: draw an enlarged copy on top (ignores the mouse, so no flicker)
+        var big = null;
+        el.addEventListener("mouseenter", function () {
+            big = el.cloneNode(true);
+            big.setAttribute("transform", "translate(" + cx + " " + cy + ") scale(1.08) translate(" + (-cx) + " " + (-cy) + ")");
+            big.style.pointerEvents = "none";
+            svg.appendChild(big);
+        });
+        el.addEventListener("mouseleave", function () {
+            if (big) { svg.removeChild(big); big = null; }
+        });
+        var tip = document.createElementNS(NS, "title");
+        tip.textContent = part.label + ": " + part.items.length;
+        el.appendChild(tip);
+        svg.appendChild(el);
+    });
+
+    var box = document.getElementById(containerId);
+    box.appendChild(svg);
+
+    var legend = document.createElement("div");
+    parts.forEach(function (part) {
+        var row = document.createElement("div");
+        row.style.cursor = "pointer";
+        row.innerHTML = '<span style="display:inline-block;width:14px;height:14px;background:' + part.color +
+            ';margin-right:6px;"></span>' + part.label + ': ' + part.items.length;
+        row.addEventListener("click", function () { showDetails(part); });
+        legend.appendChild(row);
+    });
+    box.appendChild(legend);
+}
+
+function esc(t) {
+    var d = document.createElement("div");
+    d.textContent = t == null ? "" : t;
+    return d.innerHTML;
+}
+
+function showDetails(part) {
+    document.getElementById("details-title").textContent = part.label + " (" + part.items.length + ")";
+    var box = document.getElementById("details");
+    if (part.items.length === 0) {
+        box.innerHTML = "<p>No questions in this group.</p>";
+        return;
+    }
+    box.innerHTML = part.items.map(function (q) {
+        var mark = q.is_right ? "&#10004;" : "&#10008;";
+        return '<div style="border-left:6px solid ' + part.color + ';padding:6px 10px;margin:8px 0;background:#f6f6f6;">' +
+            '<b>' + q.number + '. ' + esc(q.question) + '</b><br>' +
+            '<span style="color:green;">Right answer: ' + esc(q.correct) + '</span><br>' +
+            '<span style="color:' + (q.is_right ? 'green' : 'red') + ';">Your answer: ' + esc(q.user_answer) + ' ' + mark + '</span><br>' +
+            '<div style="display:flex;justify-content:space-between;align-items:flex-end;"><small>Time: ' + q.seconds + ' s</small>' +
+            (q.is_right ? '' : '<button type="button" class="explain-btn" data-number="' + q.number + '">Explanation</button>') + '</div></div>';
+    }).join("");
+}
+
+drawDonut("chart-answers", [
+    { label: "Right", color: "#2e9e44", items: quizHistory.filter(function (q) { return q.is_right; }) },
+    { label: "Wrong", color: "#d63a3a", items: quizHistory.filter(function (q) { return !q.is_right; }) }
+]);
+
+drawDonut("chart-time", [
+    { label: "Under 30 s", color: "#2e9e44", items: quizHistory.filter(function (q) { return q.seconds < 30; }) },
+    { label: "30-90 s", color: "#e6c200", items: quizHistory.filter(function (q) { return q.seconds >= 30 && q.seconds <= 90; }) },
+    { label: "Over 90 s", color: "#d63a3a", items: quizHistory.filter(function (q) { return q.seconds > 90; }) }
+]);
+
+var overlay = document.getElementById("explain-overlay");
+
+function closeExplain() {
+    overlay.style.display = "none";
+}
+
+function openExplain(number) {
+    var q = quizHistory.filter(function (x) { return x.number === number; })[0];
+    var textEl = document.getElementById("explain-text");
+    var quoteBox = document.getElementById("explain-quote-box");
+    document.getElementById("explain-question").textContent = q ? q.number + ". " + q.question : "";
+    textEl.textContent = "Generating explanation...";
+    quoteBox.style.display = "none";
+    overlay.style.display = "flex";
+
+    fetch("/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ number: number })
+    }).then(function (r) {
+        return r.json().then(function (d) { return { ok: r.ok, data: d }; });
+    }).then(function (res) {
+        if (!res.ok) {
+            textEl.textContent = res.data.error || "Something went wrong.";
+            return;
+        }
+        textEl.textContent = res.data.explanation;
+        if (res.data.quote) {
+            document.getElementById("explain-quote-label").textContent = "From " + sourceLabel + ":";
+            document.getElementById("explain-quote").textContent = "\u201C" + res.data.quote + "\u201D";
+            quoteBox.style.display = "block";
+        }
+    }).catch(function () {
+        textEl.textContent = "Could not load the explanation.";
+    });
+}
+
+document.getElementById("details").addEventListener("click", function (e) {
+    if (e.target.classList.contains("explain-btn")) {
+        openExplain(parseInt(e.target.getAttribute("data-number"), 10));
+    }
+});
+document.getElementById("explain-close").addEventListener("click", closeExplain);
+overlay.addEventListener("click", function (e) { if (e.target === overlay) closeExplain(); });
+document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeExplain(); });
+</script>
 </body>
 </html>

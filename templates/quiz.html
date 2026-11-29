@@ -6,15 +6,37 @@
         text-align: center;
         font-family: Arial, sans-serif;
     }
+
+    /* same behaviour as the "Generate" button on the first page */
+    .answer-btn {
+        transition: transform 0.15s ease;
+        cursor: pointer;
+        border: none;
+    }
+    .answer-btn:hover {
+        transform: scale(1.05);
+        outline: 3px solid white;
+        outline-offset: -8px;
+    }
+    .answer-btn:active {
+        background-color: #02105E !important;
+        border: 6px solid black;
+    }
+    .answer-btn:hover:active {
+        transform: scale(0.98);
+    }
     </style>
     <title>Quiz</title>
 </head>
 <body>
 
+<p id="timer" style="font-size: 24px; font-weight: bold;">Time: 0:00</p>
+
 <h2>{{ data.question }}</h2>
 
 <form method="POST" action="/">
     <input type="hidden" name="action" value="answer">
+    <input type="hidden" name="question" value="{{ data.question }}">
 
     {% for ans in data.answers %}
         <label style="font-size: 18px">
@@ -27,7 +49,7 @@
     <input type="hidden" name="correct" value="{{ data.correct_answer }}">
 
     <br>
-    <button type="submit" style="font-size:20px;font-weight: bold; border-radius: 20px; background-color: darkblue; color: white; width: 180px; height: 90px" onclick="this.style.transform='scale(0.98)'">Answer!</button>
+    <button type="submit" class="answer-btn" style="font-size:20px;font-weight: bold; border-radius: 20px; background-color: darkblue; color: white; width: 180px; height: 90px">Answer!</button>
 </form>
 
 {% if result %}
@@ -35,6 +57,18 @@
 {% endif %}
 
 <p>Done: {{ questions }}/{{questions_amount}}</p>
+
+<script>
+    // Question timer: counts up from 0 with no limit
+    var seconds = 0;
+    var timerEl = document.getElementById("timer");
+    setInterval(function () {
+        seconds++;
+        var m = Math.floor(seconds / 60);
+        var sec = String(seconds % 60).padStart(2, "0");
+        timerEl.textContent = "Time: " + m + ":" + sec;
+    }, 1000);
+</script>
 
 </body>
 </html>

@@ -75,6 +75,24 @@
             cursor: pointer;
             margin-top: -20px;
         }
+
+        /* hover: bigger + white line inside the button; click: a little smaller */
+        .upload-btn, .generate-btn {
+            transition: transform 0.15s ease;
+        }
+        .upload-btn:hover, .generate-btn:hover {
+            transform: scale(1.06);
+            outline: 3px solid white;
+            outline-offset: -8px;
+        }
+        .upload-btn:hover:active, .generate-btn:hover:active {
+            transform: scale(0.95);
+        }
+
+        /* file chosen: darker button (layout must stay identical) */
+        .upload-btn.chosen {
+            background-color: #1a1a1a;
+        }
         </style>
    <title>PDF Quiz Generator</title>
 </head>
@@ -82,18 +100,50 @@
 <body>
 
 <div class="panel">
-    <h2>Upload a PDF or PPTX file to generate quiz questions</h2>
+    <h2>Upload a file with lecture text or paste YouTube link to generate quiz questions</h2>
 
     <form method="POST" enctype="multipart/form-data">
-        <label for="file-upload" class="upload-btn">Choose File</label>
-        <input id="file-upload" type="file" name="pdf" required>
-        <h6 style="font-weight: normal">File between 12,500 and 27,000 symbols are recommended.</h6>
+        <label for="file-upload" id="file-label" class="upload-btn">Choose File</label>
+        <input id="file-upload" type="file" name="pdf">
+        <h6 style="font-weight: normal; margin-bottom: 4px">A file between 12,500 and 27,000 characters is recommended.</h6>
+        <h6 style="font-weight: normal; margin-top: 4px">PDF, PPTX and DOCX files are supported.</h6>
+
+        <input type="text" name="youtube_url" placeholder="YouTube video link"
+               style="width: 85%; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid #888;">
+        <h6 style="font-weight: normal; margin-top: 8px">A video between 5 and 40 minutes long is recommended (with subtitles).</h6>
 
         <br>
 
         <button type="submit" class="generate-btn">Generate</button>
+
+        <p style="font-size: 14px; margin-top: 20px; margin-bottom: 0;">
+            <label for="questions-amount">Amount of questions:</label>
+            <select id="questions-amount" name="questions_amount" style="font-size: 14px;">
+                <option value="10" selected>10</option>
+                <option value="15">15</option>
+                <option value="20">20</option>
+                <option value="25">25</option>
+                <option value="30">30</option>
+                <option value="35">35</option>
+                <option value="40">40</option>
+            </select>
+        </p>
     </form>
 </div>
+
+<script>
+    var fileInput = document.getElementById("file-upload");
+    var fileLabel = document.getElementById("file-label");
+    fileInput.addEventListener("change", function () {
+        if (fileInput.files.length > 0) {
+            fileLabel.textContent = "File Chosen";
+            fileLabel.classList.add("chosen");
+        } else {
+            fileLabel.textContent = "Choose File";
+            fileLabel.classList.remove("chosen");
+        }
+    });
+</script>
 
 </body>
 </html>
