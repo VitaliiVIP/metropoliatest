@@ -20,7 +20,7 @@ Website - http://metropoliaquiz.live/
 
    ![Step 3](Steps/step3.jpg)
 
-4. Choose the amount of questions (from 10 to 40) in the list "Amount of questions" as shown on screenshot and press button "Generate".
+4. Choose the amount of questions in the list as shown on screenshot and press button "Generate".
 
    ![Step 4](Steps/step4.jpg)
 
@@ -44,7 +44,7 @@ Website - http://metropoliaquiz.live/
 
    ![Step 9](Steps/step9.jpg)
 
-10. Read the explanation and the quote from the text in the opened window. Press "✕" in the corner to close it.
+10. Read the explanation and the quote from the text in the opened window. 
 
     ![Step 10](Steps/step10.jpg)
 
@@ -55,3 +55,6 @@ Website - http://metropoliaquiz.live/
 12. Click the red part "Over 90 s" of the right diagram to see the questions that took you more than 90 seconds. The green part "Under 30 s" shows the questions that you answered in less than 30 seconds.
 
     ![Step 12](Steps/step12.jpg)
+
+
+You can also watch video instruction - https://youtu.be/j_NoFCSHCu8
