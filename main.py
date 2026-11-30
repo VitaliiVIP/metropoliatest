@@ -23,9 +23,8 @@ quiz_states = {}
 gemini_cache = {}
 
 VIDEO_ERROR = (
-    "Could not read this video automatically. "
-    "Open it on YouTube, choose \"Show transcript\" under the description, copy the text "
-    "and paste it into the transcript box on the main page."
+    "Could not read this video. It may be private, unavailable or too long. "
+    "Try another video or upload a file."
 )
 
 pdf_text_global = None
@@ -407,11 +406,10 @@ def index():
     if request.method == "POST":
         file = request.files.get("pdf")
         youtube_url = request.form.get("youtube_url", "").strip()
-        pasted = request.form.get("transcript", "").strip()
         has_file = bool(file and file.filename != "")
 
         # === New quiz start ===
-        if has_file or pasted or youtube_url:
+        if has_file or youtube_url:
             if has_file:
                 filename = file.filename.lower()
 
@@ -426,8 +424,6 @@ def index():
                         return "Server is missing the python-docx package (pip install python-docx)."
                 else:
                     return "Unsupported file type (use .pdf, .pptx or .docx)"
-            elif pasted:
-                text = clean_transcript(pasted)
             else:
                 try:
                     text = get_video_text(youtube_url)
