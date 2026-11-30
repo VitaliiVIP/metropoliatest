@@ -2,6 +2,9 @@ import os
 import json
 import random
 import re
+import subprocess
+import sys
+import tempfile
 import textwrap
 import time
 from uuid import uuid4
@@ -10,7 +13,6 @@ import httpx
 from flask import Flask, jsonify, render_template, request, session
 from openai import OpenAI
 from dotenv import load_dotenv
-from pypdf import PdfReader
 from pptx import Presentation
 
 load_dotenv()
@@ -21,6 +23,7 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 quiz_states = {}
 gemini_cache = {}
+PDF_TIMEOUT = 60
 
 VIDEO_ERROR = (
     "Could not read this video. It may be private, unavailable or too long. "
@@ -148,11 +151,17 @@ def shuffle_answers(correct, wrong, wrong2):
 
 #pdftotext
 def extract_pdf_text(file):
-    reader = PdfReader(file)
-    text = ""
-    for page in reader.pages:
-        text += page.extract_text() + "\n"
-    return text
+    worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_worker.py")
+    fd, path = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        file.save(path)
+        result = subprocess.run([sys.executable, worker, path], capture_output=True, timeout=PDF_TIMEOUT)
+    finally:
+        os.remove(path)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.decode("utf-8", "replace")[-300:])
+    return result.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
 
 def extract_pptx_text(file):
     prs = Presentation(file)
@@ -479,7 +488,13 @@ def index():
                 filename = file.filename.lower()
 
                 if filename.endswith(".pdf"):
-                    text = extract_pdf_text(file)
+                    try:
+                        text = extract_pdf_text(file)
+                    except subprocess.TimeoutExpired:
+                        return "This file is too large or complex. Try a smaller file."
+                    except RuntimeError as e:
+                        print("PDF failed:", e, flush=True)
+                        return "Could not read this PDF file."
                 elif filename.endswith(".pptx"):
                     text = extract_pptx_text(file)
                 elif filename.endswith(".docx"):

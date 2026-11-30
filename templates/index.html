@@ -143,6 +143,20 @@
             fileLabel.classList.remove("chosen");
         }
     });
+
+    var generateBtn = document.querySelector(".generate-btn");
+    generateBtn.form.addEventListener("submit", function () {
+        generateBtn.disabled = true;
+        generateBtn.style.fontSize = "30px";
+        generateBtn.style.opacity = "0.7";
+        generateBtn.textContent = "Generating...";
+    });
+    window.addEventListener("pageshow", function () {
+        generateBtn.disabled = false;
+        generateBtn.style.fontSize = "";
+        generateBtn.style.opacity = "";
+        generateBtn.textContent = "Generate";
+    });
 </script>
 
 </body>
