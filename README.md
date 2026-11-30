@@ -1,4 +1,4 @@
-WEB site for preparing for tests/exams.
+AI Tutor for preparing for tests/exams.
 
 Upload your pptx, docx or pdf file with a lecture, that you are gonna have on exam and take a quiz. You can also use YouTube video lecture recording.
 
