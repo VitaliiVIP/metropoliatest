@@ -60,7 +60,7 @@ def get_quiz_state():
     return quiz_states[sid]
 
 #prompt
-def generate_question(text_chunk, source="file"):
+def generate_question(text_chunk, source="file", asked=()):
     if source == "video":
         source_rule = (
             "- The text is a transcript of a video. Write the question so it stands on its own: "
@@ -70,6 +70,14 @@ def generate_question(text_chunk, source="file"):
         )
     else:
         source_rule = ""
+
+    asked_rule = ""
+    if asked:
+        listed = "\n".join(f"    - {q} -> {a}" for q, a in asked)
+        asked_rule = (
+            "- These questions were already asked. Do NOT repeat or reword any of them, and do NOT ask about "
+            "the same fact or have the same correct answer. Pick a different fact from the text:\n" + listed
+        )
 
     prompt = f"""
     You are an AI that generates quiz questions from study material.
@@ -87,7 +95,11 @@ def generate_question(text_chunk, source="file"):
     - The "question" field MUST ALWAYS be written in English.
     - "correct_answer" and "wrong_answer" MUST be written in the SAME language as the text above, and in no other language.
       If the text is in English, both answers MUST be in English. Only if the text itself is in another language, keep the answers in that language (do not translate them).
+    - Ask about the subject matter. Ignore greetings, introductions, small talk and technical problems.
+    - Do NOT write negative questions (with NOT, EXCEPT, or "not mentioned").
+    - The correct answer MUST be directly supported by the text, and both wrong answers MUST be false according to it.
     {source_rule}
+    {asked_rule}
     - Answer ONLY with valid JSON.
     - No explanations.
     - No extra text.
@@ -120,19 +132,9 @@ def generate_question(text_chunk, source="file"):
 
     print("RAW LLM OUTPUT:", repr(raw_text))  # debug
 
-    # Safely parse JSON (no crash if it's bad)
-    try:
-        data = json.loads(raw_text)
-        answers = shuffle_answers(data["correct_answer"], data["wrong_answer"], data["wrong_answer_2"])
-        data["answers"] = answers
-    except Exception as e:
-        print("JSON parse failed:", e)
-        # Fallback so the app continues working
-        data["answers"] = shuffle_answers(
-            data["correct_answer"],
-            data["wrong_answer"],
-            data["wrong_answer_2"]
-        )
+    raw_text = re.sub(r"^```(?:json)?|```$", "", (raw_text or "").strip()).strip()
+    data = json.loads(raw_text)
+    data["answers"] = shuffle_answers(data["correct_answer"], data["wrong_answer"], data["wrong_answer_2"])
     return data
 
 def shuffle_answers(correct, wrong, wrong2):
@@ -218,26 +220,12 @@ def clean_transcript(text):
     return "\n".join(lines)
 
 
-def extract_gemini_text(url):
-    match = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})", url)
-    if not match:
-        raise ValueError("Could not find a video id in this link.")
-    video_id = match.group(1)
-    if video_id in gemini_cache:
-        return gemini_cache[video_id]
-
+def ask_gemini(video_id, prompt, timeout):
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not set")
 
     model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-    prompt = (
-        "Write detailed study notes covering everything explained in this video, in order, "
-        "from beginning to end. Include all facts, definitions, numbers, names and examples. "
-        "Use full plain sentences, one per line, without headings, bullets, markdown or timestamps. "
-        "Write in the language spoken in the video. Do not add anything that is not in the video. "
-        "Do not mention the video itself."
-    )
     response = httpx.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         headers={"x-goog-api-key": key},
@@ -248,18 +236,55 @@ def extract_gemini_text(url):
                     {"text": prompt},
                 ]
             }],
-            "generationConfig": {"maxOutputTokens": 16384},
+            "generationConfig": {"maxOutputTokens": 32768},
         },
-        timeout=150,
+        timeout=timeout,
     )
     if response.status_code != 200:
         raise RuntimeError(f"Gemini returned {response.status_code}: {response.text[:300]}")
 
-    candidates = response.json().get("candidates") or [{}]
-    parts = (candidates[0].get("content") or {}).get("parts") or []
+    result = response.json()
+    candidate = (result.get("candidates") or [{}])[0]
+    parts = (candidate.get("content") or {}).get("parts") or []
     text = clean_transcript("\n".join(p.get("text", "") for p in parts if not p.get("thought")))
     if not text:
-        raise RuntimeError(f"Gemini returned no text: {candidates[0].get('finishReason')}")
+        raise RuntimeError(f"Gemini returned no text: {candidate.get('finishReason')}")
+
+    print("Gemini tokens:", result.get("usageMetadata", {}).get("totalTokenCount"), flush=True)
+    return text
+
+
+def extract_gemini_text(url):
+    match = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})", url)
+    if not match:
+        raise ValueError("Could not find a video id in this link.")
+    video_id = match.group(1)
+    if video_id in gemini_cache:
+        return gemini_cache[video_id]
+
+    try:
+        text = ask_gemini(
+            video_id,
+            "Transcribe everything said in this video from beginning to end, one sentence per line, "
+            "without timestamps or speaker names, in the language spoken.",
+            110,
+        )
+        lines = text.splitlines()
+        if len(lines) < 5 or len(set(lines)) < len(lines) * 0.6:
+            raise RuntimeError("Gemini transcript is not usable")
+    except (RuntimeError, httpx.HTTPError) as e:
+        print("Gemini transcript failed:", e, flush=True)
+        if "Gemini returned 4" in str(e):
+            raise
+        text = ask_gemini(
+            video_id,
+            "Write detailed study notes covering everything explained in this video, in order, "
+            "from beginning to end. Include all facts, definitions, numbers, names and examples. "
+            "Use full plain sentences, one per line, without headings, bullets, markdown or timestamps. "
+            "Write in the language spoken in the video. Do not add anything that is not in the video. "
+            "Do not mention the video itself.",
+            55,
+        )
 
     if len(gemini_cache) >= 50:
         gemini_cache.pop(next(iter(gemini_cache)), None)
@@ -305,6 +330,46 @@ def next_chunk(state):
     chunk = state["chunks"][idx]
     state["current_chunk"] = chunk
     return chunk
+
+
+def _words(t):
+    return {w for w in re.findall(r"\w+", t.lower()) if len(w) > 2 or w.isdigit()}
+
+
+def _overlap(a, b):
+    a, b = _words(a), _words(b)
+    return len(a & b) / len(a | b) if a and b else 0
+
+
+def is_repeat(question, answer, asked):
+    for q, a in asked:
+        if _overlap(question, q) >= 0.6 or _overlap(answer, a) >= 0.7:
+            return True
+        if _overlap(question + " " + answer, q + " " + a) >= 0.5:
+            return True
+    return False
+
+
+def next_question(state):
+    asked = state.setdefault("asked", [])
+    fallback = None
+    for attempt in range(6):
+        if attempt % 2 == 0:
+            chunk = next_chunk(state)
+        try:
+            data = generate_question(chunk, state["source"], asked)
+        except (ValueError, KeyError, TypeError) as e:
+            print("Question parse failed:", e, flush=True)
+            continue
+        fallback = (data, chunk)
+        if not is_repeat(data["question"], data["correct_answer"], asked):
+            break
+    if fallback is None:
+        raise RuntimeError("Could not generate a question")
+    data, chunk = fallback
+    state["current_chunk"] = chunk
+    asked.append((data["question"], data["correct_answer"]))
+    return data
 
 
 def public_history(state):
@@ -441,7 +506,6 @@ def index():
             # reset THIS USER'S state
             state["pdf_text"] = text
             state["source"] = "file" if has_file else "video"
-            state["chunks"] = split_into_chunks(text)
             state["chunk_index"] = 0
             state["questions"] = 0
             state["right_answers"] = 0
@@ -454,10 +518,12 @@ def index():
             if amount not in range(10, 41, 5):
                 amount = questions_amount
             state["questions_amount"] = amount
+            size = max(450, min(1350, len(text) // amount))
+            state["chunks"] = [c for c in split_into_chunks(text, size) if c.strip()]
+            state["asked"] = []
             state["chunk_order"] = pick_chunk_indices(len(state["chunks"]), amount)
 
-            chunk = next_chunk(state)
-            ai_output = generate_question(chunk, state["source"])
+            ai_output = next_question(state)
             state["q_start"] = time.time()
 
             return render_template(
@@ -528,8 +594,7 @@ def index():
             if not state["chunk_order"]:
                 state["chunk_order"] = pick_chunk_indices(len(state["chunks"]), state["questions_amount"])
 
-            chunk = next_chunk(state)
-            ai_output = generate_question(chunk, state["source"])
+            ai_output = next_question(state)
             state["q_start"] = time.time()
 
             return render_template(
