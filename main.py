@@ -2,6 +2,7 @@ import os
 import json
 import random
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,12 @@ from pptx import Presentation
 load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = os.getenv("FLASK_SECRET_KEY", "change-this-secret")
+secret_key = os.getenv("FLASK_SECRET_KEY")
+if not secret_key:
+    secret_key = secrets.token_hex(32)
+    print("WARNING: FLASK_SECRET_KEY is not set in .env, using a random key.", flush=True)
+app.secret_key = secret_key
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 quiz_states = {}
@@ -626,4 +632,8 @@ def index():
     return render_template("index.html")
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=80, debug=True)
+    app.run(
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "80")),
+        debug=os.getenv("FLASK_DEBUG") == "1",
+    )
