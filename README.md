@@ -56,5 +56,6 @@ Website - http://metropoliaquiz.live/
 
     ![Step 12](Steps/step12.jpg)
 
+##
 
-You can also watch video instruction - https://youtu.be/j_NoFCSHCu8
+You can also use video instruction - https://youtu.be/j_NoFCSHCu8
