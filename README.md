@@ -23,6 +23,7 @@ Website - https://metropoliaquiz.live/
 4. Choose the amount of questions in the list as shown on screenshot and press button "Generate".
 
    ![Step 4](Steps/step4.jpg)
+   NOTE: video-based quizzes generation can take up to 1 min.
 
 5. Read the question, choose one of three answers and press button "Answer!". The timer on the top shows how much time you spend on the question, and "Done" on the bottom shows how many questions you have answered.
 
